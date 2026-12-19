@@ -21,6 +21,8 @@ Xbox CPU is hung. LPC servicing stays on core0; SMBus/control runs on core1.
 // PIC SMC registers (same as PrometheOS/Cerbios HalWriteSMBusValue targets)
 #define PIC_REG_VERSION 0x01
 #define PIC_REG_POWER_CTRL 0x02
+#define PIC_REG_FAN_MODE 0x05
+#define PIC_REG_FAN_SPEED 0x06
 #define PIC_REG_TEMP_CPU 0x09
 #define PIC_REG_TEMP_AMB 0x0A
 
@@ -28,6 +30,10 @@ Xbox CPU is hung. LPC servicing stays on core0; SMBus/control runs on core1.
 #define PIC_CMD_RESET 0x01
 #define PIC_CMD_CYCLE 0x40
 #define PIC_CMD_OFF 0x80
+
+// PIC fan mode (reg 0x05) and speed (reg 0x06 = 0..50 for 0..100% in 2% steps)
+#define PIC_FAN_MODE_AUTO 0x00
+#define PIC_FAN_MODE_MANUAL 0x01
 
 // ADM1032 / focus video encoder common Xbox SMBus addresses (for docs/scan)
 #define XBOX_ADM1032_ADDR 0x4C
