@@ -317,8 +317,8 @@ cycle CONFIRM              # PIC 0x10 reg 0x02 = 0x40
 off CONFIRM                # PIC 0x10 reg 0x02 = 0x80
 ```
 
-Destructive commands require an explicit `CONFIRM` token so a stray line
-cannot reboot the box.
+Destructive commands require an explicit `CONFIRM` or `--confirm` token so a
+stray line cannot reboot the box.
 
 ### SMBus PIC recipes (fan speed)
 
