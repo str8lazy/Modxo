@@ -215,7 +215,8 @@ docker compose --profile bios2uf2 run --rm bios2uf2
 
 Modxo exposes a second USB CDC interface as an always-available control port.
 Even if the Xbox CPU is hung, a Linux host can still probe SMBus, watch LPC
-heartbeat age, and ask the PIC/SMC to reset, power-cycle, or power-off.
+heartbeat age when a guest writes `0xDEA0`, and ask the PIC/SMC to reset,
+power-cycle, or power-off.
 
 This does **not** drive `LRESET#` and does **not** use the Pico 1200-baud
 BOOTSEL trick for Xbox power control. Power commands go to the Xbox PIC over
@@ -363,10 +364,16 @@ lpc clear                        # clear ring + counters; frozen/triggered -> ru
 - `lpc arm hb-stale` (the default) freezes the ring when the heartbeat
   goes stale, so the I/O history leading up to a hang is kept. This only
   happens when `hb-stale <ms>` is non-zero, the guest has written the
-  heartbeat port, and the control port (CDC1) is open. `lpc arm free` records continuously without auto-freeze;
-  `lpc arm idle` stops recording. `lpc arm` also clears the ring.
+  heartbeat port, and the control port (CDC1) is open. Hang forensics
+  needs a guest that keeps writing `0xDEA0` while it is healthy. A
+  one-shot mark, then idle, looks the same as a hang after the timeout.
+  `lpc arm free` records continuously without auto-freeze; `lpc arm idle`
+  stops recording. `lpc arm` also clears the ring.
 - Each `lpc log` line is `index +rel_us R|W port data C|- *|-`, where
   `C` means Modxo claimed the cycle and `*` marks a watch hit.
+- The ring keeps the last 1024 I/O cycles. A busy guest boot can wrap it
+  in seconds (`dropped=` climbs). Freeze or `lpc log` the window you care
+  about before that wrap if you need boot history.
 
 **Phase 2: passive PIO1 full-cycle LPC tap.** A passive, input-only PIO1
 program captures full LPC cycles (I/O and memory, including address and
@@ -380,8 +387,8 @@ lpc tap                            # same as lpc tap status
 lpc tap start [all|mem|io] [ring|stream]
 lpc tap stop
 lpc tap status
-lpc tap filter <addr> [mask] | clear   # keep records with (addr & mask) == (filter & mask); mask defaults to 0xFFFFFFFF
-lpc tap dump [count] [offset]      # SRAM capture, oldest->newest; default last 32, max 48 per page
+lpc tap filter <addr> [mask] | clear   # keep records whose decoded addr matches (addr & mask); IO uses the 16-bit port (e.g. 0x03FD), MEM the 32-bit address; mask defaults to 0xFFFFFFFF
+lpc tap dump [count] [offset]      # SRAM capture, oldest->newest matching records; total= is the filtered count; default last 32, max 48 per page
 ```
 
 - `ring` (default) stores records in a 16 KB ping-pong DMA ring in SRAM
@@ -395,8 +402,13 @@ lpc tap dump [count] [offset]      # SRAM capture, oldest->newest; default last 
   fits on `pio1` alongside `serirq`; `lpc tap status` shows `led_off`.
   Stopping the tap restores the LED. pio0 emulation and SERIRQ are not
   affected.
-- Ring captures and dumps were observed to survive soft resets and cold
-  power cycles of the console (Xbox v1.0).
+- IO dumps often include one mid-cycle phantom (`IO_R 0xFFFF`) after each
+  real cycle. Filter on the decoded port (for example `lpc tap filter
+  0x03FD`) to keep the real records.
+- Ring captures survive an Xbox reset only while the Pico stays powered
+  and running. `cycle CONFIRM` reboots the Pico with the console, so the
+  SRAM dump is lost. Unplug Pico USB only if you intend to drop that
+  capture.
 - Known limitation: during the boot-time BIOS shadow fetch storm, cycles
   run back-to-back with no idle gap and the scan mostly commits
   mid-cycle, so those MEM fetch records are not reliable yet.
@@ -418,9 +430,14 @@ Use `-d/--device` to pick the OOB tty (default `/dev/modxo-ctl`).
 
 Guest (or a BIOS/app) may write a counter to I/O port **`0xDEA0`**
 (`LPC_HEARTBEAT_PORT`). `status` / `heartbeat` report the last value, ms since
-that write, and ms since any LPC cycle was seen (hang detection without guest
-cooperation). If `hb-stale` is non-zero, the control port emits an unsolicited
-`HB-STALE` line when the heartbeat is older than that timeout.
+that write, and ms since any LPC cycle was seen. If `hb-stale` is non-zero,
+the control port emits an unsolicited `HB-STALE` line when the heartbeat is
+older than that timeout.
+
+BIOS and dash software may write no `0xDEA0` marks. `lpc_age_ms` tracks LPC
+activity. It can stay large at idle dash or an idle guest while the console
+is healthy. Hang detection needs a guest that keeps ticking `0xDEA0`. A
+finished one-shot mark will go stale even if the guest is still running.
 
 ### POST capture (port 0x80)
 
@@ -467,7 +484,7 @@ cmake -S host -B build-host && cmake --build build-host && ctest --test-dir buil
 4. `smbus scan` → expect **0x10** (PIC). Often also **0x45** (video encoder) and/or **0x4C** / **0x54** (temp / other). Exact set varies by revision.
 5. `smbus read 0x10 0x01` → PIC version (do this **before** any reset/cycle/off).
 6. `status` → PIC version / temps if reachable; heartbeat + LPC age fields present; `post_count` / `post_last` / `com1_dropped` at the end.
-7. With Xbox running, confirm `lpc_age_ms` stays small; freeze the box (or pull LPC activity) and watch age grow / optional `HB-STALE`.
+7. During boot or an active guest, `lpc_age_ms` can stay small. At idle dash or an idle guest it may grow while the box is healthy. If a guest keeps writing `0xDEA0`, a hang makes heartbeat `age_ms` grow and can emit `HB-STALE`.
 8. Boot (or warm-reset) the Xbox, then `post` → expect `count` > 0 and first/recent code lists if the BIOS writes port 0x80 over LPC. `post clear` then `post` → empty buffers.
 9. Only after scan+version look sane: `reset CONFIRM` (or `cycle` / `off`) and verify Xbox reacts. `reset` without `CONFIRM` must be rejected.
 10. Confirm COM1 (`/dev/modxo`) SuperIO bridge still works independently of the control port.
