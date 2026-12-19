@@ -8,6 +8,8 @@ enable_testing()
 add_executable(oob_protocol_test
     oob_protocol_test.c
     ${CMAKE_CURRENT_LIST_DIR}/../modxo_modules/oob_debug/oob_protocol.c
+    ${CMAKE_CURRENT_LIST_DIR}/../modxo_modules/oob_debug/lpc_analyzer.c
+    ${CMAKE_CURRENT_LIST_DIR}/../modxo_modules/oob_debug/lpc_tap.c
 )
 
 target_include_directories(oob_protocol_test PRIVATE
