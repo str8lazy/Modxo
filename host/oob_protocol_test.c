@@ -38,6 +38,9 @@ int main(void)
 
     expect_true("help recognized", oob_parse_and_dispatch("help", &r, false));
     expect_true("help ok", r.ok);
+    expect_true("help lists fan", oob_parse_and_dispatch("help", &r, true));
+    expect_true("help execute ok", r.ok);
+    expect_contains("help has fan", r.reply, "fan [0..100|auto]");
 
     expect_true("status recognized", oob_parse_and_dispatch("status", &r, false));
     expect_true("reset without confirm fails", oob_parse_and_dispatch("reset", &r, false));
@@ -58,6 +61,36 @@ int main(void)
 
     expect_true("smbus write parse", oob_parse_and_dispatch("smbus write 0x10 0x02 0x01", &r, false));
     expect_true("smbus write ok", r.ok);
+
+    /* fan: read / set / auto + validation */
+    expect_true("fan read parse", oob_parse_and_dispatch("fan", &r, false));
+    expect_true("fan read parse ok", r.ok);
+    expect_true("fan read execute", oob_parse_and_dispatch("fan", &r, true));
+    expect_true("fan read execute ok", r.ok);
+    expect_contains("fan read mode", r.reply, "mode=");
+    expect_contains("fan read pct", r.reply, "pct=");
+
+    expect_true("fan set parse", oob_parse_and_dispatch("fan 50", &r, false));
+    expect_true("fan set parse ok", r.ok);
+    expect_true("fan set execute", oob_parse_and_dispatch("fan 50", &r, true));
+    expect_true("fan set execute ok", r.ok);
+    expect_contains("fan set pct text", r.reply, "pct=50");
+    expect_contains("fan set raw text", r.reply, "raw=0x19");
+    expect_contains("fan set manual", r.reply, "mode=manual");
+
+    expect_true("fan auto parse", oob_parse_and_dispatch("fan auto", &r, false));
+    expect_true("fan auto parse ok", r.ok);
+    expect_true("fan auto execute", oob_parse_and_dispatch("fan auto", &r, true));
+    expect_true("fan auto execute ok", r.ok);
+    expect_contains("fan auto text", r.reply, "OK fan auto");
+
+    expect_true("fan out of range", oob_parse_and_dispatch("fan 101", &r, false));
+    expect_true("fan out of range not ok", !r.ok);
+    expect_contains("fan out of range text", r.reply, "out of range");
+
+    expect_true("fan bad arg", oob_parse_and_dispatch("fan xyz", &r, false));
+    expect_true("fan bad arg not ok", !r.ok);
+    expect_contains("fan bad arg text", r.reply, "usage");
 
     expect_true("unknown cmd", oob_parse_and_dispatch("reboot", &r, false));
     expect_true("unknown not ok", !r.ok);

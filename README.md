@@ -311,21 +311,29 @@ lpc tap start|stop|status|filter|dump
 smbus scan
 smbus read <addr7> <reg>
 smbus write <addr7> <reg> <val>
+fan [0..100|auto]          # PIC 0x10 fan speed / mode
 reset CONFIRM              # PIC 0x10 reg 0x02 = 0x01
 cycle CONFIRM              # PIC 0x10 reg 0x02 = 0x40
 off CONFIRM                # PIC 0x10 reg 0x02 = 0x80
 ```
 
-Destructive commands require an explicit `CONFIRM` or `--confirm` token so a
-stray line cannot reboot the box.
+Destructive commands require an explicit `CONFIRM` token so a stray line
+cannot reboot the box.
 
 ### SMBus PIC recipes (fan speed)
 
-The firmware has no `fan` verb; fan speed is set with raw `smbus write`
-commands to the PIC at 7-bit address `0x10`. The PIC fan speed register
-`0x06` takes `0..50` (`0x00..0x32`), i.e. the desired percentage divided
-by 2, and register `0x05` selects manual (`0x01`) or automatic (`0x00`)
-fan control.
+Use the CDC1 `fan` command (preferred):
+
+```
+fan                        # read mode + speed (pct and raw)
+fan 50                     # set ~50% (PIC raw = pct/2) and enable manual
+fan auto                   # return fan control to the PIC
+```
+
+Under the hood this talks to the PIC at 7-bit address `0x10`: register
+`0x06` is speed `0..50` (`0x00..0x32`, i.e. percent / 2), and register
+`0x05` selects manual (`0x01`) or automatic (`0x00`). Equivalent raw
+`smbus write` forms:
 
 ```
 smbus write 0x10 0x06 0x19   # 50% -> 25 (0x19); scale 0..100% to 0..50

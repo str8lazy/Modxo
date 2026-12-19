@@ -139,6 +139,7 @@ static void fill_help(oob_cmd_result_t *out)
              "  smbus scan\r\n"
              "  smbus read <addr7> <reg>\r\n"
              "  smbus write <addr7> <reg> <val>\r\n"
+             "  fan [0..100|auto]\r\n"
              "  reset CONFIRM    (PIC 0x10 reg 0x02 = 0x01)\r\n"
              "  cycle CONFIRM    (PIC 0x10 reg 0x02 = 0x40)\r\n"
              "  off CONFIRM      (PIC 0x10 reg 0x02 = 0x80)\r\n"
@@ -319,6 +320,90 @@ static void do_power(oob_cmd_result_t *out, uint8_t cmd, const char *name, const
     }
     out->needs_smbus = true;
 }
+
+/* PIC fan: reg 0x06 = speed 0..50 (0..100% in 2% steps); reg 0x05 = auto/manual. */
+static void do_fan(oob_cmd_result_t *out, const char *rest)
+{
+    skip_ws(&rest);
+
+    if (*rest == '\0') {
+        uint8_t raw = 0, mode = 0;
+        smbus_result_t rs = smbus_read_byte(XBOX_PIC_ADDR, PIC_REG_FAN_SPEED, &raw);
+        if (rs != SMBUS_OK) {
+            snprintf(out->reply, sizeof(out->reply), "ERR fan read speed: %s\r\n", smbus_err_str(rs));
+            out->ok = false;
+            out->needs_smbus = true;
+            return;
+        }
+        smbus_result_t rm = smbus_read_byte(XBOX_PIC_ADDR, PIC_REG_FAN_MODE, &mode);
+        if (rm != SMBUS_OK) {
+            snprintf(out->reply, sizeof(out->reply), "ERR fan read mode: %s\r\n", smbus_err_str(rm));
+            out->ok = false;
+            out->needs_smbus = true;
+            return;
+        }
+        const char *mode_str = (mode == PIC_FAN_MODE_MANUAL) ? "manual" :
+                               (mode == PIC_FAN_MODE_AUTO) ? "auto" : "unknown";
+        unsigned pct = (unsigned)raw * 2u;
+        snprintf(out->reply, sizeof(out->reply),
+                 "OK fan mode=%s pct=%u raw=0x%02X mode_reg=0x%02X\r\n",
+                 mode_str, pct, raw, mode);
+        out->ok = true;
+        out->needs_smbus = true;
+        return;
+    }
+
+    if (match_cmd(&rest, "auto")) {
+        if (*rest != '\0') {
+            snprintf(out->reply, sizeof(out->reply), "ERR usage: fan [0..100|auto]\r\n");
+            out->ok = false;
+            return;
+        }
+        smbus_result_t r = smbus_write_byte(XBOX_PIC_ADDR, PIC_REG_FAN_MODE, PIC_FAN_MODE_AUTO);
+        if (r == SMBUS_OK) {
+            snprintf(out->reply, sizeof(out->reply), "OK fan auto\r\n");
+            out->ok = true;
+        } else {
+            snprintf(out->reply, sizeof(out->reply), "ERR fan auto: %s\r\n", smbus_err_str(r));
+            out->ok = false;
+        }
+        out->needs_smbus = true;
+        return;
+    }
+
+    uint8_t pct = 0;
+    if (!parse_u8(&rest, &pct) || *rest != '\0') {
+        snprintf(out->reply, sizeof(out->reply), "ERR usage: fan [0..100|auto]\r\n");
+        out->ok = false;
+        return;
+    }
+    if (pct > 100) {
+        snprintf(out->reply, sizeof(out->reply), "ERR fan pct out of range (0..100)\r\n");
+        out->ok = false;
+        return;
+    }
+
+    /* Scale host percent to PIC 0..50 (2% steps), then force manual mode. */
+    uint8_t raw = (uint8_t)(pct / 2u);
+    smbus_result_t rs = smbus_write_byte(XBOX_PIC_ADDR, PIC_REG_FAN_SPEED, raw);
+    if (rs != SMBUS_OK) {
+        snprintf(out->reply, sizeof(out->reply), "ERR fan write speed: %s\r\n", smbus_err_str(rs));
+        out->ok = false;
+        out->needs_smbus = true;
+        return;
+    }
+    smbus_result_t rm = smbus_write_byte(XBOX_PIC_ADDR, PIC_REG_FAN_MODE, PIC_FAN_MODE_MANUAL);
+    if (rm != SMBUS_OK) {
+        snprintf(out->reply, sizeof(out->reply), "ERR fan write mode: %s\r\n", smbus_err_str(rm));
+        out->ok = false;
+        out->needs_smbus = true;
+        return;
+    }
+    snprintf(out->reply, sizeof(out->reply),
+             "OK fan set pct=%u raw=0x%02X mode=manual\r\n", (unsigned)(raw * 2u), raw);
+    out->ok = true;
+    out->needs_smbus = true;
+}
 #else
 /* Host-test stubs: no SMBus, still exercise confirm gating and parsing. */
 static void fill_status(oob_cmd_result_t *out)
@@ -362,6 +447,46 @@ static void do_power(oob_cmd_result_t *out, uint8_t cmd, const char *name, const
         return;
     }
     snprintf(out->reply, sizeof(out->reply), "OK %s (host-test stub)\r\n", name);
+    out->ok = true;
+}
+
+/* Host-test stub: validate fan args; no SMBus. Mirrors firmware reply shapes. */
+static void do_fan(oob_cmd_result_t *out, const char *rest)
+{
+    skip_ws(&rest);
+
+    if (*rest == '\0') {
+        snprintf(out->reply, sizeof(out->reply),
+                 "OK fan mode=auto pct=0 raw=0x00 mode_reg=0x00\r\n");
+        out->ok = true;
+        return;
+    }
+
+    if (match_cmd(&rest, "auto")) {
+        if (*rest != '\0') {
+            snprintf(out->reply, sizeof(out->reply), "ERR usage: fan [0..100|auto]\r\n");
+            out->ok = false;
+            return;
+        }
+        snprintf(out->reply, sizeof(out->reply), "OK fan auto\r\n");
+        out->ok = true;
+        return;
+    }
+
+    uint8_t pct = 0;
+    if (!parse_u8(&rest, &pct) || *rest != '\0') {
+        snprintf(out->reply, sizeof(out->reply), "ERR usage: fan [0..100|auto]\r\n");
+        out->ok = false;
+        return;
+    }
+    if (pct > 100) {
+        snprintf(out->reply, sizeof(out->reply), "ERR fan pct out of range (0..100)\r\n");
+        out->ok = false;
+        return;
+    }
+    uint8_t raw = (uint8_t)(pct / 2u);
+    snprintf(out->reply, sizeof(out->reply),
+             "OK fan set pct=%u raw=0x%02X mode=manual\r\n", (unsigned)(raw * 2u), raw);
     out->ok = true;
 }
 #endif
@@ -1054,6 +1179,45 @@ bool oob_parse_and_dispatch(const char *line, oob_cmd_result_t *out, bool execut
         }
         snprintf(out->reply, sizeof(out->reply), "ERR smbus subcommand\r\n");
         out->ok = false;
+        return true;
+    }
+
+    if (match_cmd(&p, "fan")) {
+        if (execute) {
+            do_fan(out, p);
+            return true;
+        }
+        /* Dry parse: validate args without touching SMBus. */
+        const char *rest = p;
+        skip_ws(&rest);
+        if (*rest == '\0') {
+            snprintf(out->reply, sizeof(out->reply), "OK fan\r\n");
+            out->ok = true;
+            return true;
+        }
+        if (match_cmd(&rest, "auto")) {
+            if (*rest != '\0') {
+                snprintf(out->reply, sizeof(out->reply), "ERR usage: fan [0..100|auto]\r\n");
+                out->ok = false;
+            } else {
+                snprintf(out->reply, sizeof(out->reply), "OK fan auto\r\n");
+                out->ok = true;
+            }
+            return true;
+        }
+        uint8_t pct = 0;
+        if (!parse_u8(&rest, &pct) || *rest != '\0') {
+            snprintf(out->reply, sizeof(out->reply), "ERR usage: fan [0..100|auto]\r\n");
+            out->ok = false;
+            return true;
+        }
+        if (pct > 100) {
+            snprintf(out->reply, sizeof(out->reply), "ERR fan pct out of range (0..100)\r\n");
+            out->ok = false;
+            return true;
+        }
+        snprintf(out->reply, sizeof(out->reply), "OK fan %u\r\n", pct);
+        out->ok = true;
         return true;
     }
 
