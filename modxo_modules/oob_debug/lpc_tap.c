@@ -67,6 +67,18 @@ uint16_t lpc_tap_crc16(const uint8_t *data, uint32_t len)
     return crc;
 }
 
+/* Logical address the host decoder already prints: IO port or full MEM addr. */
+static inline uint32_t record_filter_key(const lpc_tap_record_t *rec)
+{
+    uint8_t cyc = (uint8_t)(rec->meta >> 28);
+    bool is_mem = (cyc & 0x4u) != 0;
+    if (is_mem) {
+        return rec->addr;
+    }
+    /* IO port sits in word0[31:16] after the CT/DR pad nibble. */
+    return (rec->addr >> 16) & 0xFFFFu;
+}
+
 static inline bool record_matches_filter(const lpc_tap_record_t *rec)
 {
     uint8_t cyc = (uint8_t)(rec->meta >> 28);
@@ -78,7 +90,8 @@ static inline bool record_matches_filter(const lpc_tap_record_t *rec)
         return false;
     }
     if (tap.filter_enabled) {
-        if ((rec->addr & tap.filter_mask) != (tap.filter_addr & tap.filter_mask)) {
+        uint32_t key = record_filter_key(rec);
+        if ((key & tap.filter_mask) != (tap.filter_addr & tap.filter_mask)) {
             return false;
         }
     }
@@ -380,21 +393,55 @@ void lpc_tap_poll(void)
 #endif
 }
 
+#ifdef OOB_HOST_TEST
+void lpc_tap_test_load_frozen(const lpc_tap_record_t *recs, uint32_t n)
+{
+    if (!recs) {
+        n = 0;
+    }
+    if (n > LPC_TAP_TOTAL_RECORDS) {
+        n = LPC_TAP_TOTAL_RECORDS;
+    }
+    memset(tap_buf, 0, sizeof(tap_buf));
+    for (uint32_t i = 0; i < n; i++) {
+        tap_buf[i / LPC_TAP_HALF_RECORDS][i % LPC_TAP_HALF_RECORDS] = recs[i];
+    }
+    tap.frozen_valid = n;
+    /* Next write would wrap at n; oldest is index 0 when n < total. */
+    tap.frozen_write_idx = (n == LPC_TAP_TOTAL_RECORDS) ? 0u : n;
+    /* A loaded snapshot is not hidden by a previous `lpc tap start mem/io`. */
+    tap.cyc_mask = LPC_TAP_CYC_ALL;
+    tap.state = LPC_TAP_FROZEN;
+}
+#endif
+
 uint32_t lpc_tap_read_records(lpc_tap_record_t *out, uint32_t max_records,
                               uint32_t offset, uint32_t *total_out)
 {
     uint32_t valid = tap.frozen_valid;
-    if (total_out) {
-        *total_out = valid;
+    uint32_t oldest = 0;
+    if (valid > 0) {
+        oldest = (tap.frozen_write_idx + LPC_TAP_TOTAL_RECORDS - valid) % LPC_TAP_TOTAL_RECORDS;
     }
-    if (!out || max_records == 0 || offset >= valid) {
+
+    /* Count matches first so dump total/offset follow the filtered list. */
+    uint32_t matched_total = 0;
+    for (uint32_t i = 0; i < valid; i++) {
+        uint32_t pos = (oldest + i) % LPC_TAP_TOTAL_RECORDS;
+        const lpc_tap_record_t *rec = &tap_buf[pos / LPC_TAP_HALF_RECORDS][pos % LPC_TAP_HALF_RECORDS];
+        if (record_matches_filter(rec)) {
+            matched_total++;
+        }
+    }
+    if (total_out) {
+        *total_out = matched_total;
+    }
+    if (!out || max_records == 0 || offset >= matched_total) {
         return 0;
     }
 
-    uint32_t oldest = (tap.frozen_write_idx + LPC_TAP_TOTAL_RECORDS - valid) % LPC_TAP_TOTAL_RECORDS;
     uint32_t copied = 0;
     uint32_t matched = 0;
-
     for (uint32_t i = 0; i < valid && copied < max_records; i++) {
         uint32_t pos = (oldest + i) % LPC_TAP_TOTAL_RECORDS;
         const lpc_tap_record_t *rec = &tap_buf[pos / LPC_TAP_HALF_RECORDS][pos % LPC_TAP_HALF_RECORDS];

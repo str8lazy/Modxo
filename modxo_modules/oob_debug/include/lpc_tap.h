@@ -31,7 +31,11 @@ typedef enum {
 } lpc_tap_state_t;
 
 typedef struct {
-    uint32_t addr; /* 16-bit IO port or 32-bit Mem/Flash address */
+    /* Raw PIO word0. MEM: right-aligned 32-bit address.
+     * IO: 16-bit port in [31:16] after the CT/DR pad nibble spills off the ISR
+     * (e.g. COM1 LSR appears as 0x03FDxxxx). Filter matching uses the decoded
+     * IO port / MEM address, not this raw word. */
+    uint32_t addr;
     uint32_t meta; /* [31:28]=CYCTYPE+DIR, [27:0]=7 post-addr nibbles */
 } lpc_tap_record_t;
 
@@ -61,10 +65,16 @@ void lpc_tap_poll(void);
 
 /*
  * Read up to max_records from the captured ping-pong SRAM buffer (oldest->newest).
- * Best called when stopped/frozen; safe to call anytime.
+ * When a cycle-type mask or address filter is active, offset/total refer to
+ * matching records only. Best called when stopped/frozen; safe to call anytime.
  */
 uint32_t lpc_tap_read_records(lpc_tap_record_t *out, uint32_t max_records,
                               uint32_t offset, uint32_t *total_out);
+
+#ifdef OOB_HOST_TEST
+/* Host unit-test helper: load a frozen SRAM snapshot without PIO/DMA. */
+void lpc_tap_test_load_frozen(const lpc_tap_record_t *recs, uint32_t n);
+#endif
 
 /* Helper: CRC-16/CCITT-FALSE for stream frames. */
 uint16_t lpc_tap_crc16(const uint8_t *data, uint32_t len);

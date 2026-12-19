@@ -139,6 +139,29 @@ int main(void)
     expect_true("lpc tap dump", oob_parse_and_dispatch("lpc tap dump 16 0", &r, true));
     expect_true("lpc tap dump ok", r.ok);
     expect_contains("lpc tap dump hdr", r.reply, "OK lpc tap dump total=0");
+
+    /* Frozen snapshot: two COM1 LSR IO records + two mid-cycle phantoms. */
+    {
+        lpc_tap_record_t recs[4] = {
+            { .addr = 0x03FDF555u, .meta = 0x05555555u }, /* IO_R 0x03FD */
+            { .addr = 0xFFFFFFFFu, .meta = 0x0FFFFFFFu }, /* phantom IO_R 0xFFFF */
+            { .addr = 0x03FDF555u, .meta = 0x05555555u },
+            { .addr = 0xFFFFFFFFu, .meta = 0x0FFFFFFFu },
+        };
+        lpc_tap_test_load_frozen(recs, 4);
+        expect_true("lpc tap filter IO port", oob_parse_and_dispatch("lpc tap filter 0x03FD", &r, true));
+        expect_true("lpc tap filter IO port ok", r.ok);
+        expect_true("lpc tap dump filtered last page", oob_parse_and_dispatch("lpc tap dump 32", &r, true));
+        expect_true("lpc tap dump filtered last page ok", r.ok);
+        expect_contains("lpc tap dump filtered total=2", r.reply, "total=2");
+        expect_contains("lpc tap dump filtered n=2", r.reply, "n=2");
+        expect_contains("lpc tap dump filtered LSR row", r.reply, "03FDF555");
+        expect_true("lpc tap dump filtered excludes phantom", strstr(r.reply, "FFFFFFFF") == NULL);
+        expect_true("lpc tap filter clear after", oob_parse_and_dispatch("lpc tap filter clear", &r, true));
+        expect_true("lpc tap dump unfiltered", oob_parse_and_dispatch("lpc tap dump 32 0", &r, true));
+        expect_contains("lpc tap dump unfiltered total=4", r.reply, "total=4");
+    }
+
     expect_true("lpc tap bad subcmd", oob_parse_and_dispatch("lpc tap bogus", &r, false));
     expect_true("lpc tap bad not ok", !r.ok);
 
